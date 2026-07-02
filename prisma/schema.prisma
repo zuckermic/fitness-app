@@ -1,0 +1,401 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["queryCompiler", "driverAdapters"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum Plan {
+  FREE
+  PRO
+  SCALE
+}
+
+enum OrgMemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum DocumentType {
+  NDA
+  SAFE
+  ADVISOR_AGREEMENT
+  OFFER_LETTER
+  CUSTOM
+}
+
+enum DocumentStatus {
+  DRAFT
+  SENT
+  SIGNED
+  EXPIRED
+  VOIDED
+}
+
+enum EventType {
+  MEETING
+  CALL
+  DEMO
+  INVESTOR_CALL
+  OTHER
+}
+
+enum ActivityType {
+  EMAIL_SENT
+  EMAIL_OPENED
+  MEETING_RECORDED
+  DOCUMENT_VIEWED
+  DOCUMENT_SIGNED
+  DECK_OPENED
+  LINK_CLICKED
+  NOTE_ADDED
+  STAGE_CHANGED
+  CONTACT_ADDED
+  COMPANY_ADDED
+  FILE_UPLOADED
+  SIGNATURE_COMPLETED
+  INVOICE_SENT
+  INVOICE_PAID
+}
+
+enum EntityType {
+  CONTACT
+  COMPANY
+  DOCUMENT
+  DEAL
+  EVENT
+  INVOICE
+}
+
+enum TrackingEventType {
+  OPEN
+  PAGE_VIEW
+  DOWNLOAD
+  FORWARD
+  CLOSE
+}
+
+enum TrackingLinkType {
+  DECK
+  DOCUMENT
+  URL
+}
+
+// ─── Auth (Auth.js adapter tables) ───────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts   Account[]
+  sessions   Session[]
+  orgMembers OrgMember[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Organizations ───────────────────────────────────────────────────────────
+
+model Organization {
+  id                   String    @id @default(cuid())
+  name                 String
+  slug                 String    @unique
+  plan                 Plan      @default(FREE)
+  stripeCustomerId     String?   @unique
+  stripeSubscriptionId String?   @unique
+  trialEndsAt          DateTime?
+  logoUrl              String?
+  website              String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  members       OrgMember[]
+  contacts      Contact[]
+  companies     Company[]
+  documents     Document[]
+  events        Event[]
+  activities    Activity[]
+  trackingLinks TrackingLink[]
+  notifications Notification[]
+  apiKeys       ApiKey[]
+  auditLogs     AuditLog[]
+}
+
+model OrgMember {
+  id       String        @id @default(cuid())
+  orgId    String
+  userId   String
+  role     OrgMemberRole @default(MEMBER)
+  joinedAt DateTime      @default(now())
+
+  org  Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, userId])
+}
+
+// ─── Core Objects ─────────────────────────────────────────────────────────────
+
+model Contact {
+  id          String   @id @default(cuid())
+  orgId       String
+  firstName   String
+  lastName    String
+  email       String?
+  phone       String?
+  title       String?
+  linkedinUrl String?
+  avatarUrl   String?
+  source      String?
+  tags        String[]
+  notes       String?  @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+
+  org       Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  companies ContactCompany[]
+
+  @@index([orgId])
+  @@index([email])
+}
+
+model Company {
+  id          String   @id @default(cuid())
+  orgId       String
+  name        String
+  domain      String?
+  industry    String?
+  stage       String?
+  website     String?
+  description String?  @db.Text
+  logoUrl     String?
+  linkedinUrl String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  org      Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  contacts ContactCompany[]
+
+  @@index([orgId])
+}
+
+model ContactCompany {
+  contactId String
+  companyId String
+  title     String?
+  isPrimary Boolean @default(false)
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, companyId])
+}
+
+model Document {
+  id            String         @id @default(cuid())
+  orgId         String
+  title         String
+  type          DocumentType   @default(CUSTOM)
+  status        DocumentStatus @default(DRAFT)
+  fileKey       String?
+  mimeType      String?
+  sizeBytes     Int?
+  signerEmails  String[]
+  signedAt      DateTime?
+  expiresAt     DateTime?
+  createdById   String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  org           Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  trackingLinks TrackingLink[]
+
+  @@index([orgId])
+}
+
+model Event {
+  id            String    @id @default(cuid())
+  orgId         String
+  title         String
+  description   String?   @db.Text
+  startAt       DateTime
+  endAt         DateTime?
+  location      String?
+  eventType     EventType @default(MEETING)
+  attendees     String[]
+  recordingKey  String?
+  transcriptKey String?
+  meetingNotes  String?   @db.Text
+  prepBrief     String?   @db.Text
+  contactIds    String[]
+  createdById   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@index([startAt])
+}
+
+model Activity {
+  id         String       @id @default(cuid())
+  orgId      String
+  type       ActivityType
+  entityType EntityType
+  entityId   String
+  metadata   Json         @default("{}")
+  actorId    String?
+  createdAt  DateTime     @default(now())
+
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+// ─── Tracking ────────────────────────────────────────────────────────────────
+
+model TrackingLink {
+  id              String           @id @default(cuid())
+  orgId           String
+  slug            String           @unique
+  destinationUrl  String
+  documentId      String?
+  type            TrackingLinkType @default(URL)
+  recipientEmail  String?
+  recipientName   String?
+  expiresAt       DateTime?
+  password        String?
+  allowDownload   Boolean          @default(false)
+  requireEmail    Boolean          @default(false)
+  createdById     String?
+  createdAt       DateTime         @default(now())
+
+  org      Organization   @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  document Document?      @relation(fields: [documentId], references: [id])
+  events   TrackingEvent[]
+
+  @@index([orgId])
+}
+
+model TrackingEvent {
+  id              String            @id @default(cuid())
+  linkId          String
+  sessionId       String
+  eventType       TrackingEventType
+  pageNumber      Int?
+  durationSeconds Float?
+  ipHash          String?
+  userAgent       String?
+  country         String?
+  createdAt       DateTime          @default(now())
+
+  link TrackingLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@index([linkId])
+  @@index([sessionId])
+}
+
+// ─── Notifications ────────────────────────────────────────────────────────────
+
+model Notification {
+  id        String   @id @default(cuid())
+  orgId     String
+  userId    String
+  type      String
+  title     String
+  body      String
+  read      Boolean  @default(false)
+  linkUrl   String?
+  createdAt DateTime @default(now())
+
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, userId])
+  @@index([read])
+}
+
+// ─── Security ────────────────────────────────────────────────────────────────
+
+model ApiKey {
+  id          String    @id @default(cuid())
+  orgId       String
+  keyHash     String    @unique
+  name        String
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  orgId        String
+  actorId      String?
+  actorEmail   String?
+  action       String
+  resourceType String
+  resourceId   String?
+  metadata     Json     @default("{}")
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  org Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@index([createdAt])
+  @@index([action])
+}
